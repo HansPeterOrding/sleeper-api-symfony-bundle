@@ -17,7 +17,7 @@ class SleeperUserImporter extends AbstractImporter {
         $sleeperUser = $this->sleeperApiClient->user()->get($sleeperUserId);
 
         if (!$sleeperUser) {
-            throw new ImportException(sprintf('Draft with sleeperDraftId %s not found', $sleeperUserId));
+            throw new ImportException(sprintf('SleeperUser with userIdOrUsername %s not found', $sleeperUserId));
         }
 
         $entity = $this->converter->toEntity($sleeperUser);
