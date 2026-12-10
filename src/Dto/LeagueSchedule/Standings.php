@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace HansPeterOrding\SleeperApiSymfonyBundle\Dto\LeagueSchedule;
 
+use HansPeterOrding\SleeperApiSymfonyBundle\Entity\SleeperMatchup;
+
 class Standings {
     /**
      * @var array<int, Rank>
@@ -56,26 +58,61 @@ class Standings {
     public function getRankByRosterId(int $rosterId): ?Rank
     {
         foreach ($this->ranks as $rank) {
-            if ($rank->getSleeperRoster()->getRosterId() === $rosterId) {
+            if ($rank->getSleeperRoster()?->getRosterId() === $rosterId) {
                 return $rank;
             }
         }
         return null;
     }
 
+    /**
+     * Legt die Raenge beider Seiten einer Paarung an, soweit vorhanden.
+     *
+     * Eine Paarung kann unvollstaendig sein: Der Spielplan wird aus den
+     * gespeicherten Matchups gebaut, und fuer Ligen, die erst mitten in der
+     * Saison starten (oder deren fruehe Wochen nie importiert wurden), gibt
+     * es in Woche 1 keine Matchup-Zeilen. Frueher entstanden dann Raenge ohne
+     * Roster, an denen getRankByRosterId() spaeter mit "getRosterId() on
+     * null" abstuerzte. Seiten ohne Matchup oder Roster werden deshalb
+     * uebersprungen; ihr Rang entsteht in applyMatchupResult() beim ersten
+     * echten Matchup.
+     */
     public function initMatchupRanks(Matchup $matchup): void
     {
-        $rankHome = new Rank();
-        $rankHome->setSleeperLeague($matchup->getSleeperMatchupHome()?->getLeague());
-        $rankHome->setSleeperRoster($matchup->getSleeperMatchupHome()?->getRoster());
-        $rankHome->setSleeperUser($matchup->getSleeperMatchupHome()?->getRoster()?->getOwner());
-        $this->addRank($rankHome);
+        $this->getOrCreateRank($matchup->getSleeperMatchupHome());
+        $this->getOrCreateRank($matchup->getSleeperMatchupAway());
+    }
 
-        $rankAway = new Rank();
-        $rankAway->setSleeperLeague($matchup->getSleeperMatchupAway()?->getLeague());
-        $rankAway->setSleeperRoster($matchup->getSleeperMatchupAway()?->getRoster());
-        $rankAway->setSleeperUser($matchup->getSleeperMatchupAway()?->getRoster()?->getOwner());
-        $this->addRank($rankAway);
+    private function getOrCreateRank(?SleeperMatchup $sleeperMatchup): ?Rank
+    {
+        if ($sleeperMatchup === null) {
+            return null;
+        }
+
+        $roster = $sleeperMatchup->getRoster();
+        $rosterId = $sleeperMatchup->getRosterId() ?? $roster?->getRosterId();
+        if ($rosterId === null) {
+            return null;
+        }
+
+        // Bestehender Rang zaehlt auch dann, wenn dieser Matchup-Zeile die
+        // Roster-Relation fehlt (Zuordnung ueber die rosterId der Zeile).
+        $rank = $this->getRankByRosterId($rosterId);
+        if ($rank !== null) {
+            return $rank;
+        }
+
+        if ($roster === null) {
+            return null;
+        }
+
+        $rank = new Rank();
+        $rank->setSleeperLeague($sleeperMatchup->getLeague());
+        $rank->setSleeperRoster($roster);
+        $rank->setSleeperUser($roster->getOwner());
+        $this->addRank($rank);
+
+        return $rank;
     }
 
     public function applyMatchupResult(Matchup $matchup, ScheduleWeek $scheduleWeek)
@@ -84,8 +121,15 @@ class Standings {
             return;
         }
 
-        $rankHome = $this->getRankByRosterId($matchup->getSleeperMatchupHome()->getRosterId());
-        $rankAway = $this->getRankByRosterId($matchup->getSleeperMatchupAway()->getRosterId());
+        // Nicht ueber die Woche-1-Initialisierung voraussetzen: Teams, die
+        // erst in einer spaeteren Woche auftauchen, bekommen hier ihren Rang.
+        // Ohne Roster-Zuordnung laesst sich das Ergebnis keinem Rang
+        // zuschreiben -> Paarung auslassen statt abstuerzen.
+        $rankHome = $this->getOrCreateRank($matchup->getSleeperMatchupHome());
+        $rankAway = $this->getOrCreateRank($matchup->getSleeperMatchupAway());
+        if ($rankHome === null || $rankAway === null) {
+            return;
+        }
 
         if ($matchup->getSleeperMatchupHome()->getEffectivePoints() > $matchup->getSleeperMatchupAway()->getEffectivePoints()) {
             $rankHome->incGamesWon();
